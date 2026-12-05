@@ -135,6 +135,7 @@ input.filter, .toolbar input[type=search] { width:100%; background:var(--bg); co
 .dembed { position:relative; background:#2b2d31; border-radius:4px; padding:12px 16px 14px 18px; max-width:520px; overflow:hidden; }
 .dembed .bar { position:absolute; left:0; top:0; width:4px; height:100%; }
 .dembed .t { font-weight:700; color:#f2f3f5; margin-bottom:6px; }
+.dembed .t a, .preview-inline a { color:#00a8fc; text-decoration:none; }
 .dembed .f { font-size:12px; color:#b5bac1; margin-top:10px; display:flex; align-items:center; gap:8px; }
 .dembed .f img { width:20px; height:20px; border-radius:50%; }
 .block-group { display:flex; flex-direction:column; gap:12px; }
@@ -349,7 +350,7 @@ const footer = () => `<footer class="foot"><span>Πληροφορική UoWM · 
 const NAV = [
     ["Επισκόπηση", [["/", "Αρχική"], ["/stats", "Στατιστικά"], ["/history", "Ιστορικό"]]],
     ["Μέλη", [["/members", "Μέλη"], ["/guests", "Προσωρινές άδειες"]]],
-    ["Μηνύματα", [["/announcements", "Ανακοινώσεις"], ["/verify-text", "Μήνυμα επαλήθευσης"], ["/useful-links", "Χρήσιμα links"], ["/welcome", "Καλωσόρισμα"], ["/role-menus", "Κουμπιά ρόλων"], ["/replies", "Απαντήσεις"]]],
+    ["Μηνύματα", [["/announcements", "Ανακοινώσεις"], ["/department-news", "Ανακοινώσεις τμήματος"], ["/verify-text", "Μήνυμα επαλήθευσης"], ["/useful-links", "Χρήσιμα links"], ["/welcome", "Καλωσόρισμα"], ["/role-menus", "Κουμπιά ρόλων"], ["/replies", "Απαντήσεις"]]],
     ["Ρυθμίσεις", [["/settings", "Ρόλοι και κανάλια"], ["/periods", "Περίοδοι"], ["/faculty", "Καθηγητές"], ["/backup", "Αντίγραφο ασφαλείας"]]],
 ];
 
@@ -1088,6 +1089,71 @@ ${footer()}
 </div>`);
 }
 
+// The department's announcements from the RSS feed: settings, a preview of the latest one and the
+// latest ones with what happened to each. items: from departmentNews.listItems().
+const NEWS_STATUS = (i, maxAttempts) => {
+    if (i.messageId) return `<span class="tag on">στάλθηκε</span> ${escapeHtml(i.postedWhen)}${i.channelName ? ` στο #${escapeHtml(i.channelName)}` : ""}`;
+    if (i.attempts >= maxAttempts) return `<span class="tag off">απέτυχε</span> ${escapeHtml(i.lastError || "")}`;
+    if (i.skipped) return '<span class="tag" title="Ήταν ήδη στο feed όταν ξεκίνησε το bot (ή όσο ήταν απενεργοποιημένο).">δεν στάλθηκε</span>';
+    return `<span class="tag">αναμονή</span>${i.lastError ? ` ${escapeHtml(i.lastError)}` : ""}`;
+};
+
+function departmentNewsPage({ user, csrf, settings, channels = [], roles = [], items = [], info, preview = null, errors = [], warnings = [], done = null }) {
+    const checked = (on) => (on ? " checked" : "");
+    const channelOpts = channels.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === settings.channelId ? " selected" : ""}>#${escapeHtml(c.name)}${c.category ? ` (${escapeHtml(c.category)})` : ""}</option>`).join("");
+    const pingOpts = [["", "Κανένας (χωρίς ping)"], ["everyone", "@everyone"], ...roles.map((r) => [r.id, `@${r.name}`])]
+        .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === settings.ping ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
+    const pingName = settings.ping === "everyone" ? "@everyone" : settings.ping ? `@${roles.find((r) => r.id === settings.ping)?.name || settings.ping}` : null;
+    const row = (i) => `<tr data-row>
+<td class="full"><div class="strong">${i.link ? `<a href="${escapeHtml(i.link)}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a>` : escapeHtml(i.title)}</div><div class="sub muted">${escapeHtml(i.when)}${i.categories.length ? ` · ${escapeHtml(i.categories.join(", "))}` : ""}</div></td>
+<td>${NEWS_STATUS(i, info.maxAttempts)}</td>
+<td><form method="post" action="/department-news/item" class="inline"${i.messageId ? ' data-confirm="Να διαγραφεί το μήνυμα από το Discord;"' : ""}>${hiddenCsrf(csrf)}<input type="hidden" name="guid" value="${escapeHtml(i.guid)}">
+  <div class="toolbar">${i.messageId
+        ? `${info.guildId && i.channelId ? `<a class="button ghost" href="https://discord.com/channels/${escapeHtml(info.guildId)}/${escapeHtml(i.channelId)}/${escapeHtml(i.messageId)}" target="_blank" rel="noopener">Στο Discord</a>` : ""}<button class="danger" type="submit" name="action" value="remove">Διαγραφή μηνύματος</button>`
+        : `${pingName ? `<label class="envbox"><input type="checkbox" name="ping" value="1"> με ping</label>` : ""}<button class="primary" type="submit" name="action" value="send"${settings.channelId ? "" : " disabled title=\"Διαλέξτε πρώτα κανάλι.\""}>Αποστολή</button>`}</div>
+</form></td>
+</tr>`;
+    const p = preview;
+    const previewHtml = p ? `<div class="dmsg">${p.ping ? `<div class="mention-line"><span class="mention">${escapeHtml(pingName || "")}</span></div>` : ""}<div class="dembed"><svg class="bar" viewBox="0 0 4 10" preserveAspectRatio="none"><rect width="4" height="10" fill="${escapeHtml(p.color)}"/></svg>
+  <div class="t">${p.url ? `<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">${escapeHtml(p.title)}</a>` : escapeHtml(p.title)}</div><div class="preview-inline">${p.descriptionHtml}</div>
+  <div class="f">${p.iconUrl ? `<img src="${escapeHtml(p.iconUrl)}" alt="">` : ""}<span>${escapeHtml(p.footer)}${p.when ? ` · ${escapeHtml(p.when)}` : ""}</span></div></div>
+  ${p.url ? '<div class="dbuttons"><span class="dbtn secondary">Άνοιγμα στο cs.uowm.gr ↗</span></div>' : ""}</div>` : '<p class="muted">Θα φανεί μόλις διαβαστεί το feed (Έλεγχος τώρα).</p>';
+    return layout("Ανακοινώσεις τμήματος", `<div class="wrap wide">
+${header(user, csrf, "/department-news")}
+${banner({ errors })}${warnings.map((w) => `<div class="banner err">${escapeHtml(w)}</div>`).join("")}${done && !warnings.length ? `<div class="banner ok">${escapeHtml(done)}</div>` : ""}
+<div class="two">
+<div class="card">
+  <h2>Ρυθμίσεις</h2>
+  <p class="muted">Το bot διαβάζει το RSS feed των ανακοινώσεων του τμήματος και στέλνει κάθε νέα ανακοίνωση στο κανάλι, στη θέση του MonitoRSS. Αν το site αλλάξει μια ανακοίνωση, διορθώνεται και στο Discord (χωρίς νέο ping). Όταν ενεργοποιείται, όσες υπάρχουν ήδη στο feed δεν ξαναστέλνονται.</p>
+  <p class="count">${settings.enabled ? "Ενεργό" : "Ανενεργό"} · Τελευταίος έλεγχος: ${escapeHtml(info.checkedAt || "ποτέ")}</p>
+  ${info.lastError ? `<p class="banner err">Ο τελευταίος έλεγχος απέτυχε: ${escapeHtml(info.lastError)}</p>` : ""}
+  <form method="post" action="/department-news/settings">${hiddenCsrf(csrf)}
+    <div class="checks" style="max-height:none"><label><input type="checkbox" name="enabled" value="1"${checked(settings.enabled)}> Αυτόματη αποστολή νέων ανακοινώσεων</label><label><input type="checkbox" name="edits" value="1"${checked(settings.edits)}> Ενημέρωση του μηνύματος όταν αλλάζει η ανακοίνωση</label></div>
+    <div class="form-grid">
+      <label class="block">Κανάλι<select name="channelId"><option value="">(διάλεξε κανάλι)</option>${channelOpts}</select></label>
+      <label class="block">Ping σε<select name="ping">${pingOpts}</select></label>
+      <label class="block">Έλεγχος κάθε (λεπτά)<input type="number" name="intervalMinutes" min="1" max="1440" value="${escapeHtml(settings.intervalMinutes)}" required></label>
+      <label class="block">Χρώμα<input type="color" name="color" value="${escapeHtml(settings.color)}"></label>
+      <label class="block" style="grid-column:1/-1">RSS feed<input type="text" name="feedUrl" value="${escapeHtml(settings.feedUrl)}" maxlength="500" required></label>
+      <label class="block" style="grid-column:1/-1">Εικονίδιο στο footer (https://, κενό: χωρίς)<input type="text" name="iconUrl" value="${escapeHtml(settings.iconUrl)}" maxlength="500"></label>
+    </div>
+    <div class="actions"><button class="ghost" type="submit" formaction="/department-news/check">Έλεγχος τώρα</button><button class="primary" type="submit">Αποθήκευση</button></div>
+  </form>
+</div>
+<div class="card preview-card">
+  <h2>Προεπισκόπηση</h2>
+  <p class="muted">Η πιο πρόσφατη ανακοίνωση, όπως θα φαινόταν στο Discord με τις τρέχουσες ρυθμίσεις.</p>
+  ${previewHtml}
+</div>
+</div>
+<div class="card">
+  <h2>Τελευταίες ανακοινώσεις</h2>
+  ${items.length ? `<div class="card-scroll"><table class="list stack"><tr><th>Ανακοίνωση</th><th>Κατάσταση</th><th></th></tr>${items.map(row).join("")}</table></div>` : '<p class="muted">Καμία ακόμα. Πατήστε Έλεγχος τώρα.</p>'}
+</div>
+${footer()}
+</div>`);
+}
+
 // The #χρήσιμα-links message: the teachers from the timetable with their emails, corrections, and
 // the text around the list. teachers: from usefulLinks.listTeachers(). info: { checkedAt,
 // timetableUrl, where } for the status card.
@@ -1277,4 +1343,4 @@ ${footer()}
 </div>`);
 }
 
-module.exports = { CSS, FAVICON_SVG, CLIENT_JS, usefulLinksPage, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };
+module.exports = { CSS, FAVICON_SVG, CLIENT_JS, usefulLinksPage, departmentNewsPage, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };

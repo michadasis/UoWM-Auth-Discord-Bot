@@ -14,6 +14,7 @@ const texts = require("./texts");
 const { renderTemplate, PLACEHOLDERS: ROLE_PLACEHOLDERS } = require("./verifyTemplate");
 const DEFAULT_TEMPLATE = require("./usefulLinksTemplate");
 const colors = require("./colors");
+const { pingMention } = require("./pings");
 
 const TICK_MS = 5 * 60 * 1000; // how often to see whether a check is due
 const MAX_LENGTH = 2000; // Discord's limit per message
@@ -185,13 +186,6 @@ function checkTemplate(template, teachers = [], links = {}) {
     const count = splitMessages(renderText(template, teachers, { "πρόγραμμα": HOME_PAGE, "εξεταστική": HOME_PAGE, "ημερολόγιο": HOME_PAGE, ...links })).length;
     if (count > MAX_MESSAGES) errors.push(`Το κείμενο χρειάζεται ${count} μηνύματα, το όριο είναι ${MAX_MESSAGES}.`);
     return errors;
-}
-
-// The mention for a ping target ("everyone" or a role id) and who it may notify.
-function pingMention(target) {
-    if (target === "everyone") return { text: "@everyone", allowedMentions: { parse: ["everyone"] } };
-    if (/^\d{17,20}$/.test(target || "")) return { text: `<@&${target}>`, allowedMentions: { roles: [target] } };
-    return null;
 }
 
 // The messages to post. ping: the target mentioned at the top, as when the message was posted with

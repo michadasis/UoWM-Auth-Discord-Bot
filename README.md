@@ -28,6 +28,7 @@ This is an unofficial, student-run service. It is not operated by the University
 - [Sending email](#sending-email)
 - [Faculty list](#faculty-list)
 - [Useful links and teacher emails](#useful-links-and-teacher-emails)
+- [Department announcements](#department-announcements)
 - [Message statistics](#message-statistics)
 - [Admin panel](#admin-panel)
 - [Running](#running)
@@ -300,6 +301,31 @@ role if `SEMESTER_ALLOWED_ROLE_IDS` includes it) and has no semester yet, the bo
 semester, or after `SEMESTER_PING_SECONDS` (default 5) at the latest, so the channel stays empty.
 Pending pings survive restarts. Both settings can be changed in the admin panel. A very short
 delay makes it a "ghost ping": Discord removes the notification badge together with the message.
+
+## Department announcements
+
+The department's announcements, from the RSS feed of cs.uowm.gr
+([cs.uowm.gr/el/news/rss.xml](https://cs.uowm.gr/el/news/rss.xml)), posted by the bot in place of
+MonitoRSS. Everything is in the admin panel (Μηνύματα > Ανακοινώσεις τμήματος):
+
+- **Settings:** on/off, the channel, how often to read the feed (1 to 1440 minutes, default 1), who
+  a new announcement pings (nobody, @everyone or a role), the embed's colour, the footer icon and
+  the feed's address.
+- **The message:** an embed with the title linking to the announcement, its text as Discord
+  markdown (paragraphs, lists, bold, links; attachments become links; past 3500 characters it is cut
+  with a link to the rest), the category and date in the footer, and a button that opens it on the
+  site. New announcements go out oldest first. When the site edits one, the message is edited too
+  (a setting; an edit pings no one).
+- **Nothing old is sent:** turning it on marks everything already in the feed as seen (MonitoRSS
+  posted those); so does a read while it is off, and a feed where nothing is known (as when the site
+  changes how it names announcements), which the admin log reports. The latest announcements are
+  listed with what happened to each: any of them can be sent by hand (with or without the ping) and
+  a sent one can be taken down.
+- **Failures:** a feed that cannot be read shows its error in the panel; a post that fails three
+  times is given up and reported in the admin log. A ping Discord did not deliver (the bot lacks
+  Mention @everyone in the channel) is reported too.
+
+Turn off MonitoRSS's feed for the channel when this is on, or announcements are posted twice.
 
 ## Message statistics
 

@@ -7,7 +7,11 @@ const { escapeHtml } = require("./pages");
 function inline(text, { roles, channels, users }) {
     const tokens = [];
     const keep = (html) => `\u0000${tokens.push(html) - 1}\u0000`;
+    const unescape = (t) => t.replace(/\\([^\w\s])/g, "$1");
     let s = text
+        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, href) => keep(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(unescape(label))}</a>`))
+        .replace(/<(https?:\/\/[^\s>]+)>/g, (_, href) => keep(`<a href="${escapeHtml(href)}" target="_blank" rel="noopener">${escapeHtml(href)}</a>`))
+        .replace(/\\([^\w\s])/g, (_, ch) => keep(escapeHtml(ch)))
         .replace(/<@&([\w-]+)>/g, (_, id) => keep(`<span class="mention">@${escapeHtml(roles.get(id) ?? "άγνωστος ρόλος")}</span>`))
         .replace(/<@!?([\w-]+)>/g, (_, id) => keep(`<span class="mention">@${escapeHtml(users?.get(id) ?? "χρήστης")}</span>`))
         .replace(/<#([\w-]+)>/g, (_, id) => keep(`<span class="mention">#${escapeHtml(channels.get(id) ?? "άγνωστο κανάλι")}</span>`))
