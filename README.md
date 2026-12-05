@@ -27,6 +27,7 @@ This is an unofficial, student-run service. It is not operated by the University
 - [Configuration](#configuration)
 - [Sending email](#sending-email)
 - [Faculty list](#faculty-list)
+- [Useful links and teacher emails](#useful-links-and-teacher-emails)
 - [Message statistics](#message-statistics)
 - [Admin panel](#admin-panel)
 - [Running](#running)
@@ -75,6 +76,7 @@ Rules:
 | `/verify-status user` | admins, moderators | Verified or not, affiliation, date, guest status, pending code. |
 | `/post-verify-info` | admins, moderators | Posts the instructions and the privacy notice in the current channel, pinging everyone and the roles. The bot remembers the message and, within a minute of `privacyNotice.js` changing (also after restarts), posts it again with the pings and deletes the old one. Discord does not notify for edits, so a new message is the only way to ping on every update. Running it again moves the message. If the `/post-verified-stats` message is in the same channel, it is posted again right after, so it stays below the instructions. |
 | `/stats-backfill` | admins | One-off count of the message history from before live counting began. |
+| `/post-useful-links` | admins, moderators | Posts the [useful links message](#useful-links-and-teacher-emails) in the current channel (same as Δημοσίευση in the panel). Running it again moves the message. |
 | `/post-verified-stats` | admins, moderators | Posts the `/stats members` numbers in the current channel and keeps the message updated every 5 minutes, also after restarts. Running it again moves the message. |
 | Give Guest Role (user context menu) | admins, moderators | Guest role with a logged reason, e.g. first-year students without an account yet. |
 | Remove Guest Role (user context menu) | admins, moderators | Removes the guest role and its log entry. |
@@ -188,6 +190,36 @@ One address per line, `#` starts a comment. Source for the department:
 https://cs.uowm.gr/en/home-page/members-of-the-staff/. The file is read on every `/auth`, so edits apply without a
 restart. It is gitignored so staff addresses are not republished in the repository. Staff not on the list can be
 given the role manually.
+
+## Useful links and teacher emails
+
+The #χρήσιμα-links message: this semester's teachers with their university emails, then the useful
+links. Everything about it is in the admin panel (Μηνύματα > Χρήσιμα links):
+
+- **Where:** pick a channel and press Δημοσίευση; the bot posts it (split into up to 3 messages past
+  2000 characters) and from then on edits it in place, without pings. Posting in another channel
+  moves it; Διαγραφή μηνύματος takes it down. `/post-useful-links` does the same from Discord.
+- **Automatic check:** every few hours (1 to 168, default 3; can be switched off) the bot reads the
+  timetable from the [UoWM Companion](https://uowm-companion-backend.vercel.app/api/timetable?dept=cs)
+  API (address and department code are settings). When its teachers change, it works out who is
+  new, who stays and who is gone. The new ones are looked up in the university directory
+  ([ds.uowm.gr](https://ds.uowm.gr/)): same surname, first name starting with the timetable's
+  initial; among several matches someone of the Department of Informatics wins, then an address
+  already known (from this list or `data/faculty-emails.txt`). Teachers no longer in the timetable
+  leave the list; they are remembered, so they come back with the same details. A timetable with
+  fewer than 5 teachers (empty, between semesters, broken) changes nothing. The admin log gets a
+  report (can be switched off) naming anyone it could not match for sure.
+- **Teachers:** a table with each one's status. When the directory has several possible people,
+  pick the right one with a click; when it has none, type the email. Names and emails set here
+  stay as they are across checks (Αυτόματα looks them up again). Teachers without an email are
+  not shown in the message.
+- **Text:** the message around the list, with `{καθηγητές}` for the list, `{πρόγραμμα}`,
+  `{εξεταστική}` and `{ημερολόγιο}` for the current documents from the same API (the department's
+  home page when there is none, e.g. before the exam schedule is out), and `{Admin}`/`{Moderator}`
+  for the role mentions (they do not ping). The default is in `bot/src/lib/usefulLinksTemplate.js`.
+
+The directory has names in capitals without accents: the surname is taken as the timetable writes
+it, and common first names get their accents back; anything else can be corrected in the table.
 
 ## Safety nets
 

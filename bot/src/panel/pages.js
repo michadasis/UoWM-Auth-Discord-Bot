@@ -349,7 +349,7 @@ const footer = () => `<footer class="foot"><span>Πληροφορική UoWM · 
 const NAV = [
     ["Επισκόπηση", [["/", "Αρχική"], ["/stats", "Στατιστικά"], ["/history", "Ιστορικό"]]],
     ["Μέλη", [["/members", "Μέλη"], ["/guests", "Προσωρινές άδειες"]]],
-    ["Μηνύματα", [["/announcements", "Ανακοινώσεις"], ["/verify-text", "Μήνυμα επαλήθευσης"], ["/welcome", "Καλωσόρισμα"], ["/role-menus", "Κουμπιά ρόλων"], ["/replies", "Απαντήσεις"]]],
+    ["Μηνύματα", [["/announcements", "Ανακοινώσεις"], ["/verify-text", "Μήνυμα επαλήθευσης"], ["/useful-links", "Χρήσιμα links"], ["/welcome", "Καλωσόρισμα"], ["/role-menus", "Κουμπιά ρόλων"], ["/replies", "Απαντήσεις"]]],
     ["Ρυθμίσεις", [["/settings", "Ρόλοι και κανάλια"], ["/periods", "Περίοδοι"], ["/faculty", "Καθηγητές"], ["/backup", "Αντίγραφο ασφαλείας"]]],
 ];
 
@@ -1088,6 +1088,100 @@ ${footer()}
 </div>`);
 }
 
+// The #χρήσιμα-links message: the teachers from the timetable with their emails, corrections, and
+// the text around the list. teachers: from usefulLinks.listTeachers(). info: { checkedAt,
+// timetableUrl, where } for the status card.
+const LINK_STATUS = {
+    ok: ['<span class="tag on">βρέθηκε</span>', "Βρέθηκε στο ds.uowm.gr."],
+    manual: ['<span class="tag on">χειροκίνητα</span>', "Ορίστηκε στον πίνακα· δεν αλλάζει αυτόματα."],
+    ambiguous: ['<span class="tag off">διαλέξτε</span>', "Πολλοί πιθανοί στο ds.uowm.gr."],
+    missing: ['<span class="tag off">δεν βρέθηκε</span>', "Δεν βρέθηκε στο ds.uowm.gr."],
+    pending: ['<span class="tag">αναμονή</span>', "Θα αναζητηθεί στον επόμενο έλεγχο."],
+};
+
+function usefulLinksPage({ user, csrf, teachers, info, settings, channels = [], template, previewHtml, length, maxLength, fromPanel, placeholders, errors = [], done = null, previewed = false }) {
+    const active = teachers.filter((t) => t.active);
+    const inactive = teachers.filter((t) => !t.active);
+    const row = (t) => {
+        const [tag, hint] = LINK_STATUS[t.manual ? "manual" : t.status] || LINK_STATUS.pending;
+        const picks = !t.manual && t.status === "ambiguous" && t.candidates.length
+            ? `<div class="chips">${t.candidates.map((c) => `<button class="ghost" type="submit" name="pick" value="${escapeHtml(c.email)}" title="${escapeHtml([c.department, c.role].filter(Boolean).join(" · "))}">${escapeHtml(c.name)} · ${escapeHtml(c.email)}</button>`).join("")}</div>`
+            : "";
+        return `<tr data-row>
+<td class="full"><div class="strong">${escapeHtml(t.name)}</div><div class="sub muted">${escapeHtml(t.label)}${t.courses.length ? ` · ${escapeHtml(t.courses.join(", "))}` : ""}</div></td>
+<td><span title="${escapeHtml(hint)}">${tag}</span></td>
+<td><form method="post" action="/useful-links/teacher" class="inline">${hiddenCsrf(csrf)}<input type="hidden" name="key" value="${escapeHtml(t.key)}">
+  <div class="toolbar"><label>Όνομα<input type="search" name="name" value="${escapeHtml(t.name)}" maxlength="150"></label><label>Email<input type="search" name="email" value="${escapeHtml(t.email || "")}" maxlength="120" placeholder="κενό: δεν εμφανίζεται"></label>
+  <button class="primary" type="submit" name="action" value="save">Αποθήκευση</button>${t.manual ? '<button class="ghost" type="submit" name="action" value="auto">Αυτόματα</button>' : ""}</div>${picks}
+</form></td>
+</tr>`;
+    };
+    const table = (list) => `<div class="card-scroll"><table class="list stack"><tr><th>Διδάσκων</th><th>Κατάσταση</th><th>Στη λίστα</th></tr>${list.map(row).join("")}</table></div>`;
+    const attention = active.filter((t) => !t.manual && t.status !== "ok").length;
+    const chips = placeholders.map(([name, value]) => `<span class="chip"><code>{${escapeHtml(name)}}</code> → ${escapeHtml(value)}</span>`).join("");
+    const channelOpts = channels.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === info.channelId ? " selected" : ""}>#${escapeHtml(c.name)}${c.category ? ` (${escapeHtml(c.category)})` : ""}</option>`).join("");
+    const checked = (on) => (on ? " checked" : "");
+    return layout("Χρήσιμα links", `<div class="wrap wide">
+${header(user, csrf, "/useful-links")}
+${banner({ errors })}${done ? `<div class="banner ok">${escapeHtml(done)}</div>` : ""}
+<div class="two">
+<div class="card">
+  <h2>Μήνυμα στο Discord</h2>
+  <p class="muted">Το bot στέλνει το μήνυμα στο κανάλι που διαλέγετε και μετά το επεξεργάζεται όποτε αλλάζει η λίστα ή το κείμενο, χωρίς ping. Σε άλλο κανάλι: στέλνεται εκεί και το παλιό σβήνεται.</p>
+  <p class="count">${info.where ? `Δημοσιευμένο στο ${escapeHtml(info.where)}.` : "Δεν έχει δημοσιευτεί."}</p>
+  <form method="post" action="/useful-links/publish">${hiddenCsrf(csrf)}
+    <div class="toolbar"><label>Κανάλι<select name="channelId"><option value="">(διάλεξε κανάλι)</option>${channelOpts}</select></label>
+    <button class="primary" type="submit" name="action" value="publish">${info.where ? "Νέα δημοσίευση" : "Δημοσίευση"}</button>
+    ${info.where ? '<button class="danger" type="submit" name="action" value="unpublish" formnovalidate>Διαγραφή μηνύματος</button>' : ""}</div>
+  </form>
+</div>
+<div class="card">
+  <h2>Αυτόματος έλεγχος</h2>
+  <p class="muted">Το bot διαβάζει το πρόγραμμα μαθημάτων. Όταν αλλάζουν οι διδάσκοντες, οι νέοι αναζητούνται στο ds.uowm.gr, όσοι δεν διδάσκουν πια βγαίνουν από τη λίστα και στο κανάλι καταγραφής γράφεται τι άλλαξε. Διορθώσεις που κάνετε εδώ κρατιούνται.</p>
+  <p class="count">Τελευταίος έλεγχος: ${escapeHtml(info.checkedAt || "ποτέ")}${info.timetableUrl ? ` · <a href="${escapeHtml(info.timetableUrl)}" target="_blank" rel="noopener">τρέχον πρόγραμμα</a>` : ""}</p>
+  <form method="post" action="/useful-links/settings">${hiddenCsrf(csrf)}
+    <div class="checks" style="max-height:none"><label><input type="checkbox" name="auto" value="1"${checked(settings.auto)}> Αυτόματη ενημέρωση</label><label><input type="checkbox" name="report" value="1"${checked(settings.report)}> Αναφορά στο κανάλι καταγραφής</label></div>
+    <div class="form-grid">
+      <label class="block">Έλεγχος κάθε (ώρες)<input type="number" name="intervalHours" min="1" max="168" value="${escapeHtml(settings.intervalHours)}" required></label>
+      <label class="block">Τμήμα (κωδικός στο API)<input type="text" name="dept" value="${escapeHtml(settings.dept)}" maxlength="20" required></label>
+      <label class="block" style="grid-column:1/-1">API προγράμματος (UoWM Companion)<input type="text" name="apiBase" value="${escapeHtml(settings.apiBase)}" maxlength="300" required></label>
+    </div>
+    <div class="actions"><button class="ghost" type="submit" name="action" value="check" formaction="/useful-links/check">Έλεγχος τώρα</button><button class="primary" type="submit">Αποθήκευση</button></div>
+  </form>
+</div>
+</div>
+<div class="card">
+  <h2>Διδάσκουν αυτό το εξάμηνο (${active.length})</h2>
+  ${attention ? `<p class="banner err">${attention} θέλουν έλεγχο: δεν εμφανίζονται στη λίστα μέχρι να έχουν email.</p>` : ""}
+  ${active.length ? table(active) : '<p class="muted">Κανένας ακόμα. Πατήστε Έλεγχος τώρα.</p>'}
+</div>
+${inactive.length ? `<details class="card"><summary><b>Εκτός προγράμματος (${inactive.length})</b> <span class="muted">δεν εμφανίζονται· αν ξαναδιδάξουν, επιστρέφουν με τα ίδια στοιχεία</span></summary>${table(inactive)}</details>` : ""}
+<form method="post" action="/useful-links/text" data-unsaved>
+<input type="hidden" name="csrf" value="${escapeHtml(csrf)}">
+<div class="editor-grid">
+  <div class="card">
+    <h2>Κείμενο μηνύματος</h2>
+    <div class="muted">Markdown του Discord. Πεδία:</div>
+    <div class="chips">${chips}</div>
+    <textarea class="wrap-text" name="template" spellcheck="true" lang="el" data-live-preview="/useful-links/preview" data-preview-target="#links-preview">${escapeHtml(template)}</textarea>
+    <div class="count${length > maxLength ? " over" : ""}" data-count>${length} / ${maxLength} χαρακτήρες${previewed ? " · προεπισκόπηση, δεν έχει αποθηκευτεί" : ""}</div>
+  </div>
+  <div class="card preview-card">
+    <h2>Προεπισκόπηση</h2>
+    <div class="preview" id="links-preview">${previewHtml}</div>
+  </div>
+</div>
+<p class="muted">${fromPanel ? "Ισχύει η έκδοση του πίνακα." : "Ισχύει το προεπιλεγμένο κείμενο (<code>bot/src/lib/usefulLinksTemplate.js</code>)."} Πάνω από 2000 χαρακτήρες το μήνυμα χωρίζεται σε έως 3 μηνύματα, σε κενές γραμμές.</p>
+<div class="actions sticky">
+  ${fromPanel ? '<button class="ghost" type="submit" name="action" value="reset">Επαναφορά στο προεπιλεγμένο</button>' : ""}
+  <button class="ghost" type="submit" name="action" value="preview">Προεπισκόπηση</button>
+  <button class="primary" type="submit" name="action" value="save">Αποθήκευση</button>
+</div>
+</form>
+${footer()}
+</div>`);
+}
+
 const nf = (n) => Number(n).toLocaleString("el-GR");
 const formatDate = (day) => { const [y, m, d] = String(day).split("-"); return `${Number(d)}/${Number(m)}/${y}`; };
 
@@ -1173,4 +1267,4 @@ ${footer()}
 </div>`);
 }
 
-module.exports = { CSS, FAVICON_SVG, CLIENT_JS, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };
+module.exports = { CSS, FAVICON_SVG, CLIENT_JS, usefulLinksPage, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };

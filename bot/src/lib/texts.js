@@ -2,7 +2,7 @@
 // the repo (the verify info in privacyNotice.js, the periods in data/periods.json); removing the
 // override brings the file back. Kept in memory, loaded on startup and updated on every save.
 
-const KEYS = ["verify_info", "periods"];
+const KEYS = ["verify_info", "periods", "useful_links"];
 const cache = new Map();
 const listeners = [];
 
