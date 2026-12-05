@@ -29,6 +29,7 @@ This is an unofficial, student-run service. It is not operated by the University
 - [Faculty list](#faculty-list)
 - [Useful links and teacher emails](#useful-links-and-teacher-emails)
 - [Department announcements](#department-announcements)
+- [Tickets](#tickets)
 - [Message statistics](#message-statistics)
 - [Admin panel](#admin-panel)
 - [Running](#running)
@@ -78,6 +79,7 @@ Rules:
 | `/post-verify-info` | admins, moderators | Posts the instructions and the privacy notice in the current channel, pinging everyone and the roles. The bot remembers the message and, within a minute of `privacyNotice.js` changing (also after restarts), posts it again with the pings and deletes the old one. Discord does not notify for edits, so a new message is the only way to ping on every update. Running it again moves the message. If the `/post-verified-stats` message is in the same channel, it is posted again right after, so it stays below the instructions. |
 | `/stats-backfill` | admins | One-off count of the message history from before live counting began. |
 | `/post-useful-links [ping]` | admins, moderators | Posts the [useful links message](#useful-links-and-teacher-emails) in the current channel (same as Δημοσίευση in the panel), optionally pinging the role chosen in the panel. Running it again moves the message. |
+| `/ticket add user`, `/ticket remove user`, `/ticket close` | ticket staff | Inside a [ticket](#tickets): lets another member see it, takes them out again, or closes it. |
 | `/post-verified-stats` | admins, moderators | Posts the `/stats members` numbers in the current channel and keeps the message updated every 5 minutes, also after restarts. Running it again moves the message. |
 | Give Guest Role (user context menu) | admins, moderators | Guest role with a logged reason, e.g. first-year students without an account yet. |
 | Remove Guest Role (user context menu) | admins, moderators | Removes the guest role and its log entry. |
@@ -327,6 +329,35 @@ MonitoRSS. Everything is in the admin panel (Μηνύματα > Ανακοινώ
 
 Turn off MonitoRSS's feed for the channel when this is on, or announcements are posted twice.
 
+## Tickets
+
+Support tickets in the manner of Ticket Tool, set up in the admin panel (Μέλη > Tickets):
+
+- **The message with the buttons:** an embed (title, text, colour, footer) with up to five buttons,
+  one per kind of ticket (e.g. Πρόβλημα επαλήθευσης, Αναφορά μέλους). The bot posts it, edits it in
+  place and moves it when the channel changes.
+- **Opening:** a click shows a short form for the topic (a setting) and opens a private channel,
+  named from a pattern such as `ticket-{number}`, in the chosen category. Only the member, the staff
+  roles and the bot see it. The bot greets the member there with the topic and pings the staff (a
+  setting). Each member may have up to a set number of tickets open (default 1).
+- **In the ticket:** 🔒 Κλείσιμο (the member, if allowed, or the staff; asks first) and 🙋 Ανάληψη
+  (staff). `/ticket add` and `/ticket remove` let another member in or out.
+- **Closed:** the member and anyone added no longer see the channel; it is renamed `closed-{number}`
+  and moved to the closed category if one is set. The staff get 📑 Transcript, 🔓 Επαναφορά and
+  ⛔ Διαγραφή. Discord allows two renames of a channel per 10 minutes, so a quick reopen may keep
+  the old name for a while.
+- **Transcripts:** an HTML page of the whole conversation, made when a ticket closes and again when
+  it is deleted if anything was written after it closed. It is sent to the log channel (the panel's
+  choice, else the bot's admin channel), optionally to the member by DM, and kept in the database,
+  where the panel shows it. Images in it are links to Discord, which stop working after a while.
+- **Settings:** on/off, staff roles, the categories for open and closed tickets, the log channel,
+  the limit per member, the channel name pattern, the form's question, the text in a new ticket
+  (`{user}`, `{type}`, `{number}`), and the colour. Turning it on checks that the bot has Manage
+  Channels, Manage Roles and the rest it needs.
+
+The admin and moderator roles count as staff for the buttons and `/ticket`, but they only see
+ticket channels if they are among the staff roles (or are administrators).
+
 ## Message statistics
 
 The bot counts messages per day (Greek time) and channel, for `/stats activity`. It stores only the counts: no authors and no
@@ -539,6 +570,8 @@ Stored per verified member, and nothing else:
 - `/unverify` deletes the member's row. Leaving the server deletes it automatically.
 - Admin log messages mention only the Discord user and the affiliation.
 - `message_counts` holds only the number of messages per day and channel, with no link to any member.
+- `tickets` holds each ticket's member (ID and username), topic, who closed or claimed it, and its transcript: the
+  messages written in the ticket, which the member wrote knowing the staff read them. Only the panel shows them.
 
 The Greek notice for #verify is posted by `/post-verify-info` (text in `bot/src/lib/privacyNotice.js`).
 

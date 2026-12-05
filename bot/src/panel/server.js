@@ -17,7 +17,7 @@ const { formatDay, getMeta } = require("../lib/messageStats");
 const settings = require("../lib/settings");
 
 // Loaded with this module (not per request), one file per area of the panel.
-const ROUTES = ["health", "auth", "home", "stats", "people", "replies", "roleMenus", "texts", "faculty", "usefulLinks", "departmentNews", "welcome", "backup", "announcements", "settings"].map((file) => require(`./routes/${file}`));
+const ROUTES = ["health", "auth", "home", "stats", "people", "replies", "roleMenus", "texts", "faculty", "usefulLinks", "departmentNews", "tickets", "welcome", "backup", "announcements", "settings"].map((file) => require(`./routes/${file}`));
 
 // deps: { client, pool, config, fetchUser }. config: { baseUrl, clientId, clientSecret, sessionSecret,
 // guildId, adminRoleId, moderatorRoleId }.

@@ -349,7 +349,7 @@ const footer = () => `<footer class="foot"><span>Πληροφορική UoWM · 
 // Navigation, grouped. Every page opens the shell with header() and closes it with footer().
 const NAV = [
     ["Επισκόπηση", [["/", "Αρχική"], ["/stats", "Στατιστικά"], ["/history", "Ιστορικό"]]],
-    ["Μέλη", [["/members", "Μέλη"], ["/guests", "Προσωρινές άδειες"]]],
+    ["Μέλη", [["/members", "Μέλη"], ["/guests", "Προσωρινές άδειες"], ["/tickets", "Tickets"]]],
     ["Μηνύματα", [["/announcements", "Ανακοινώσεις"], ["/department-news", "Ανακοινώσεις τμήματος"], ["/verify-text", "Μήνυμα επαλήθευσης"], ["/useful-links", "Χρήσιμα links"], ["/welcome", "Καλωσόρισμα"], ["/role-menus", "Κουμπιά ρόλων"], ["/replies", "Απαντήσεις"]]],
     ["Ρυθμίσεις", [["/settings", "Ρόλοι και κανάλια"], ["/periods", "Περίοδοι"], ["/faculty", "Καθηγητές"], ["/backup", "Αντίγραφο ασφαλείας"]]],
 ];
@@ -1154,6 +1154,105 @@ ${footer()}
 </div>`);
 }
 
+// Tickets: settings, the message with the buttons, and the latest tickets with their transcripts.
+const TICKET_STATUS = { open: '<span class="tag on">ανοιχτό</span>', closed: '<span class="tag off">κλειστό</span>', deleted: '<span class="tag">διαγράφηκε</span>' };
+
+function ticketsPage({ user, csrf, settings, panel, channels = [], roles = [], categories = [], tickets = [], counts = {}, problems = [], preview, guildId, panelChannelName = null, errors = [], done = null }) {
+    const checked = (on) => (on ? " checked" : "");
+    const opts = (list, selected, label) => list.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === selected ? " selected" : ""}>${label(c)}</option>`).join("");
+    const channelLabel = (c) => `#${escapeHtml(c.name)}${c.category ? ` (${escapeHtml(c.category)})` : ""}`;
+    const staffChecks = roles.map((r) => `<label><input type="checkbox" name="staffRoles" value="${escapeHtml(r.id)}"${checked(settings.staffRoles.includes(r.id))}> @${escapeHtml(r.name)}</label>`).join("");
+    const emojiHtml = (e) => {
+        const m = String(e || "").match(/^<a?:[\w~]+:(\d{17,20})>$/);
+        if (m) return `<img src="https://cdn.discordapp.com/emojis/${m[1]}.png?size=32" alt="">`;
+        return e ? `<span>${escapeHtml(e)}</span>` : "";
+    };
+    const styleOpts = (style) => [["primary", "Μπλε"], ["secondary", "Γκρι"], ["success", "Πράσινο"], ["danger", "Κόκκινο"]].map(([v, l]) => `<option value="${v}"${v === (style || "primary") ? " selected" : ""}>${l}</option>`).join("");
+    const typeRows = [...panel.types, ...Array.from({ length: Math.max(0, 5 - panel.types.length) }, () => ({ key: "", label: "", emoji: "", style: "primary" }))].slice(0, 5).map((t) => `<tr>
+<td data-label="Κείμενο"><input type="hidden" name="type_key" value="${escapeHtml(t.key)}"><input type="text" name="type_label" maxlength="80" value="${escapeHtml(t.label)}" placeholder="π.χ. Πρόβλημα επαλήθευσης" aria-label="Κείμενο"></td>
+<td data-label="Emoji"><input type="text" name="type_emoji" maxlength="64" value="${escapeHtml(t.emoji)}" placeholder="π.χ. 📩" aria-label="Emoji"></td>
+<td data-label="Χρώμα"><select name="type_style" aria-label="Χρώμα">${styleOpts(t.style)}</select></td>
+</tr>`).join("");
+    const row = (t) => {
+        const link = guildId && t.channelId && t.status !== "deleted" ? `<a class="button ghost" href="https://discord.com/channels/${escapeHtml(guildId)}/${escapeHtml(t.channelId)}" target="_blank" rel="noopener">Στο Discord</a>` : "";
+        const transcript = t.hasTranscript ? `<a class="button ghost" href="/tickets/transcript?id=${t.id}" target="_blank" rel="noopener">Transcript</a>` : "";
+        const when = [t.opened && `άνοιξε ${escapeHtml(t.opened)}`, t.closed && `έκλεισε ${escapeHtml(t.closed)}${t.closedName ? ` από ${escapeHtml(t.closedName)}` : ""}`, t.deleted && `διαγράφηκε ${escapeHtml(t.deleted)}`].filter(Boolean).join(" · ");
+        return `<tr data-row>
+<td class="full"><div class="strong">#${escapeHtml(t.number)} · ${escapeHtml(t.userName || t.userId)}${t.typeLabel ? ` <span class="muted">· ${escapeHtml(t.typeLabel)}</span>` : ""}</div>
+<div class="sub muted">${when}${t.claimedName ? ` · ανέλαβε ${escapeHtml(t.claimedName)}` : ""}${t.messageCount != null ? ` · ${t.messageCount} μηνύματα` : ""}</div>${t.reason ? `<div class="sub">${escapeHtml(t.reason.length > 160 ? `${t.reason.slice(0, 160)}…` : t.reason)}</div>` : ""}</td>
+<td>${TICKET_STATUS[t.status] ?? escapeHtml(t.status)}</td>
+<td><div class="toolbar">${link}${transcript}</div></td>
+</tr>`;
+    };
+    const buttons = panel.types.map((b) => `<span class="dbtn ${escapeHtml(b.style || "primary")}">${emojiHtml(b.emoji)}${escapeHtml(b.label)}</span>`).join("");
+    const p = preview;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    return layout("Tickets", `<div class="wrap wide">
+${header(user, csrf, "/tickets")}
+${banner({ errors })}${problems.map((x) => `<div class="banner err">${escapeHtml(x)}</div>`).join("")}${done ? `<div class="banner ok">${escapeHtml(done)}</div>` : ""}
+<div class="two">
+<div class="card">
+  <h2>Ρυθμίσεις</h2>
+  <p class="muted">Όπως το Ticket Tool: ένα κουμπί ανοίγει ιδιωτικό κανάλι για το μέλος και την ομάδα. Το μέλος ή η ομάδα το κλείνει· τότε το μέλος δεν το βλέπει πια, το transcript πηγαίνει στο κανάλι καταγραφής και η ομάδα έχει Transcript, Επαναφορά και Διαγραφή. Στο κανάλι του ticket η ομάδα έχει και <code>/ticket add</code>, <code>/ticket remove</code>, <code>/ticket close</code>.</p>
+  <p class="count">${settings.enabled ? "Ενεργά" : "Ανενεργά"} · ${counts.open || 0} ανοιχτά · ${counts.closed || 0} κλειστά · ${total} συνολικά</p>
+  <form method="post" action="/tickets/settings">${hiddenCsrf(csrf)}
+    <div class="checks" style="max-height:none">
+      <label><input type="checkbox" name="enabled" value="1"${checked(settings.enabled)}> Ενεργά tickets</label>
+      <label><input type="checkbox" name="askReason" value="1"${checked(settings.askReason)}> Φόρμα με το θέμα πριν ανοίξει</label>
+      <label><input type="checkbox" name="pingStaff" value="1"${checked(settings.pingStaff)}> Ping στην ομάδα σε νέο ticket</label>
+      <label><input type="checkbox" name="userCanClose" value="1"${checked(settings.userCanClose)}> Το μέλος μπορεί να το κλείσει</label>
+      <label><input type="checkbox" name="dmTranscript" value="1"${checked(settings.dmTranscript)}> Transcript στο μέλος (DM) όταν κλείνει</label>
+    </div>
+    <h3>Ομάδα (βλέπουν και απαντούν)</h3>
+    <div class="checks">${staffChecks}</div>
+    <div class="form-grid">
+      <label class="block">Κατηγορία για ανοιχτά<select name="categoryId"><option value="">(καμία, στην κορυφή)</option>${opts(categories, settings.categoryId, (c) => escapeHtml(c.name))}</select></label>
+      <label class="block">Κατηγορία για κλειστά<select name="closedCategoryId"><option value="">(μένουν στην ίδια)</option>${opts(categories, settings.closedCategoryId, (c) => escapeHtml(c.name))}</select></label>
+      <label class="block">Κανάλι καταγραφής και transcripts<select name="logChannelId"><option value="">(το κανάλι καταγραφής του bot)</option>${opts(channels, settings.logChannelId, channelLabel)}</select></label>
+      <label class="block">Ανοιχτά tickets ανά μέλος<input type="number" name="maxOpen" min="1" max="10" value="${escapeHtml(settings.maxOpen)}" required></label>
+      <label class="block">Όνομα καναλιού ({number}, {user}, {type})<input type="text" name="nameFormat" maxlength="60" value="${escapeHtml(settings.nameFormat)}" required></label>
+      <label class="block">Χρώμα<input type="color" name="color" value="${escapeHtml(settings.color)}"></label>
+      <label class="block" style="grid-column:1/-1">Ερώτηση της φόρμας (έως 45 χαρακτήρες)<input type="text" name="reasonLabel" maxlength="45" value="${escapeHtml(settings.reasonLabel)}"></label>
+      <label class="block" style="grid-column:1/-1">Μήνυμα μέσα στο ticket ({user}, {type}, {number})<textarea name="welcome" maxlength="3000" rows="4">${escapeHtml(settings.welcome)}</textarea></label>
+    </div>
+    <div class="actions"><button class="primary" type="submit">Αποθήκευση</button></div>
+  </form>
+</div>
+<div class="card">
+  <h2>Μήνυμα για άνοιγμα tickets</h2>
+  <p class="count">${panel.messageId ? `Δημοσιευμένο στο #${escapeHtml(panelChannelName || panel.channelId)}.` : "Δεν έχει δημοσιευτεί."} Κάθε κουμπί ανοίγει ticket με το όνομά του ως κατηγορία (έως 5).</p>
+  <form method="post" action="/tickets/panel">${hiddenCsrf(csrf)}
+    <div class="form-grid">
+      <label class="block">Κανάλι<select name="channelId"><option value="">(διάλεξε κανάλι)</option>${opts(channels, panel.channelId, channelLabel)}</select></label>
+      <label class="block">Χρώμα<input type="color" name="color" value="${escapeHtml(panel.color)}"></label>
+      <label class="block" style="grid-column:1/-1">Τίτλος<input type="text" name="title" maxlength="256" value="${escapeHtml(panel.title)}"></label>
+      <label class="block" style="grid-column:1/-1">Κείμενο (markdown του Discord)<textarea name="description" maxlength="4000" rows="4">${escapeHtml(panel.description)}</textarea></label>
+      <label class="block" style="grid-column:1/-1">Footer<input type="text" name="footer" maxlength="2048" value="${escapeHtml(panel.footer)}"></label>
+    </div>
+    <div class="card-scroll"><table class="btn-rows"><tr><th>Κουμπί (κενό: δεν εμφανίζεται)</th><th>Emoji</th><th>Χρώμα</th></tr>${typeRows}</table></div>
+    <div class="actions"><button class="ghost" type="submit" name="action" value="save">Αποθήκευση</button>${panel.messageId ? '<button class="danger" type="submit" name="action" value="unpublish" formnovalidate>Διαγραφή μηνύματος</button>' : ""}<button class="primary" type="submit" name="action" value="publish">${panel.messageId ? "Αποθήκευση και ενημέρωση" : "Αποθήκευση και δημοσίευση"}</button></div>
+  </form>
+</div>
+</div>
+<div class="card preview-card">
+  <h2>Προεπισκόπηση</h2>
+  <div class="two">
+  <div><p class="count">Το μήνυμα με τα κουμπιά</p><div class="dmsg"><div class="dembed"><svg class="bar" viewBox="0 0 4 10" preserveAspectRatio="none"><rect width="4" height="10" fill="${escapeHtml(panel.color)}"/></svg>
+  ${panel.title ? `<div class="t">${escapeHtml(panel.title)}</div>` : ""}<div class="preview-inline">${p.panelHtml}</div>${panel.footer ? `<div class="f"><span>${escapeHtml(panel.footer)}</span></div>` : ""}</div>
+  <div class="dbuttons">${buttons}</div></div></div>
+  <div><p class="count">Μέσα σε νέο ticket</p><div class="dmsg"><div class="mention-line">${p.welcomeMentions.map((m) => `<span class="mention">${escapeHtml(m)}</span>`).join(" ")}</div><div class="dembed"><svg class="bar" viewBox="0 0 4 10" preserveAspectRatio="none"><rect width="4" height="10" fill="${escapeHtml(settings.color)}"/></svg>
+  <div class="t">${escapeHtml(p.welcomeTitle)}</div><div class="preview-inline">${p.welcomeHtml}</div>${settings.askReason ? '<div class="preview-inline" style="margin-top:8px"><strong>Θέμα</strong><br><span class="muted">(ό,τι έγραψε το μέλος στη φόρμα)</span></div>' : ""}</div>
+  <div class="dbuttons"><span class="dbtn danger">🔒 Κλείσιμο</span><span class="dbtn secondary">🙋 Ανάληψη</span></div></div></div>
+  </div>
+</div>
+<div class="card">
+  <h2>Tickets</h2>
+  ${tickets.length ? `<div class="card-scroll"><table class="list stack"><tr><th>Ticket</th><th>Κατάσταση</th><th></th></tr>${tickets.map(row).join("")}</table></div>` : '<p class="muted">Κανένα ακόμα.</p>'}
+</div>
+${footer()}
+</div>`);
+}
+
 // The #χρήσιμα-links message: the teachers from the timetable with their emails, corrections, and
 // the text around the list. teachers: from usefulLinks.listTeachers(). info: { checkedAt,
 // timetableUrl, where } for the status card.
@@ -1343,4 +1442,4 @@ ${footer()}
 </div>`);
 }
 
-module.exports = { CSS, FAVICON_SVG, CLIENT_JS, usefulLinksPage, departmentNewsPage, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };
+module.exports = { CSS, FAVICON_SVG, CLIENT_JS, ticketsPage, usefulLinksPage, departmentNewsPage, repliesPage, roleMenusPage, welcomePage, memberPage, backupPage, announcementsPage, escapeHtml, statsPage, historyPage, membersPage, guestsPage, loginPage, forbiddenPage, errorPage, notFoundPage, dashboardPage, settingsPage, verifyTextPage, periodsPage, facultyPage, messagePage };
