@@ -36,6 +36,7 @@ module.exports = function usefulLinksRoutes(ctx) {
         const checkedAt = await links.getState(pool, "checked_at");
         const g = await guild();
         await g.channels.fetch();
+        await g.roles.fetch();
         const placeholders = [
             ["καθηγητές", `η λίστα (${teachers.filter((t) => t.active && t.email).length} διδάσκοντες)`],
             ["πρόγραμμα", docs["πρόγραμμα"]], ["εξεταστική", docs["εξεταστική"]], ["ημερολόγιο", docs["ημερολόγιο"]],
@@ -44,7 +45,7 @@ module.exports = function usefulLinksRoutes(ctx) {
         return send(res, status, pages.usefulLinksPage({
             user: who.user, csrf: who.csrf, teachers, template: current, previewHtml: renderDiscord(text, n), length: text.length,
             maxLength: 2000 * links.MAX_MESSAGES, fromPanel: texts.getText("useful_links") !== null, placeholders, errors, done, previewed,
-            settings: await links.getSettings(pool), channels: guildOptions(g).channels,
+            settings: await links.getSettings(pool), channels: guildOptions(g).channels, roles: guildOptions(g).roles,
             info: {
                 channelId: where?.channelId ?? null,
                 checkedAt: checkedAt ? formatWhen(new Date(checkedAt)) : null,
@@ -54,10 +55,19 @@ module.exports = function usefulLinksRoutes(ctx) {
         }));
     }
 
+    // Why a message with ping cannot go out, or null.
+    async function pingProblem() {
+        const { ping } = await links.getSettings(pool);
+        const g = await guild();
+        if (ping === "everyone" && g.members.me && !g.members.me.permissions?.has(Perm.MentionEveryone)) return "Το bot χρειάζεται το permission Mention Everyone για ping σε όλους.";
+        return null;
+    }
+
     // Applies a change to the posted message; a failure is shown but does not undo the save.
-    async function syncMessage() {
+    // ping: a new message that pings instead of an edit.
+    async function syncMessage(ping = false) {
         try {
-            await links.sync(client, pool);
+            await links.sync(client, pool, { ping });
             return null;
         } catch (err) {
             return `Αποθηκεύτηκε, αλλά το μήνυμα στο Discord δεν ενημερώθηκε: ${err.message}`;
@@ -82,12 +92,17 @@ module.exports = function usefulLinksRoutes(ctx) {
             if (g.members.me && !channel.permissionsFor(g.members.me)?.has([Perm.ViewChannel, Perm.SendMessages])) {
                 return render(res, who, { errors: [`Το bot χρειάζεται View Channel και Send Messages στο #${channel.name}.`] }, 400);
             }
+            const ping = form.get("ping") === "1";
+            if (ping) {
+                const problem = await pingProblem();
+                if (problem) return render(res, who, { errors: [problem] }, 400);
+            }
             try {
-                await links.post(client, pool, channel);
+                await links.post(client, pool, channel, { ping });
             } catch (err) {
                 return render(res, who, { errors: [`Η δημοσίευση απέτυχε: ${err.message}`] }, 502);
             }
-            await logChange(who, "Χρήσιμα links", `Δημοσιεύτηκε στο <#${channel.id}>.`, `Δημοσιεύτηκε στο #${channel.name}.`);
+            await logChange(who, "Χρήσιμα links", `Δημοσιεύτηκε στο <#${channel.id}>${ping ? " με ping" : ""}.`, `Δημοσιεύτηκε στο #${channel.name}${ping ? " με ping" : ""}.`);
             return redirect(res, "/useful-links?done=published");
         }),
 
@@ -95,9 +110,16 @@ module.exports = function usefulLinksRoutes(ctx) {
             const form = await checkedForm(req, res, who, "/useful-links");
             if (!form) return;
             const before = await links.getSettings(pool);
+            const role = String(form.get("ping") || "");
+            if (role && role !== "everyone") {
+                const g = await guild();
+                await g.roles.fetch();
+                if (!guildOptions(g).roles.some((r) => r.id === role)) return render(res, who, { errors: ["Ο ρόλος για το ping δεν υπάρχει."] }, 400);
+            }
             const errors = await links.saveSettings(pool, {
                 auto: form.get("auto") === "1", report: form.get("report") === "1",
                 intervalHours: form.get("intervalHours"), apiBase: form.get("apiBase"), dept: form.get("dept"),
+                ping: form.get("ping"), autoPing: form.get("autoPing") === "1",
             });
             if (errors.length) return render(res, who, { errors }, 400);
             const after = await links.getSettings(pool);
@@ -107,6 +129,8 @@ module.exports = function usefulLinksRoutes(ctx) {
                 before.intervalHours !== after.intervalHours && `έλεγχος κάθε ${after.intervalHours} ώρες`,
                 before.dept !== after.dept && `τμήμα ${after.dept}`,
                 before.apiBase !== after.apiBase && `API ${after.apiBase}`,
+                before.ping !== after.ping && `ping σε ${after.ping === "everyone" ? "@everyone" : after.ping ? `<@&${after.ping}>` : "κανέναν"}`,
+                before.autoPing !== after.autoPing && `ping σε νέο πρόγραμμα ${after.autoPing ? "ενεργό" : "ανενεργό"}`,
             ].filter(Boolean);
             // Another department or API is another timetable: compare from scratch at the next check.
             if (before.dept !== after.dept || before.apiBase !== after.apiBase) await links.setState(pool, "fingerprint", null);
@@ -159,12 +183,17 @@ module.exports = function usefulLinksRoutes(ctx) {
             const form = await checkedForm(req, res, who, "/useful-links");
             if (!form) return;
             const action = form.get("action");
+            const ping = form.get("update") === "ping";
+            if (ping && action !== "preview") {
+                const problem = await pingProblem();
+                if (problem) return render(res, who, { template: String(form.get("template") ?? ""), errors: [problem] }, 400);
+            }
             if (action === "reset") {
                 if (texts.getText("useful_links") !== null) {
                     await texts.setText(pool, "useful_links", null, who.user.id);
                     await logChange(who, "Χρήσιμα links", "Επαναφορά στο προεπιλεγμένο κείμενο.");
                 }
-                const problem = await syncMessage();
+                const problem = await syncMessage(ping);
                 return problem ? render(res, who, { errors: [problem] }, 502) : redirect(res, "/useful-links?done=saved");
             }
             const template = String(form.get("template") ?? "").replace(/\r\n/g, "\n").replace(/\s+$/, "");
@@ -173,9 +202,9 @@ module.exports = function usefulLinksRoutes(ctx) {
             if (errors.length) return render(res, who, { template, errors }, 400);
             if (template !== links.currentTemplate()) {
                 await texts.setText(pool, "useful_links", template, who.user.id);
-                await logChange(who, "Χρήσιμα links", "Το κείμενο του μηνύματος άλλαξε.");
+                await logChange(who, "Χρήσιμα links", `Το κείμενο του μηνύματος άλλαξε (${ping ? "νέο μήνυμα με ping" : "επεξεργασία χωρίς ping"}).`);
             }
-            const problem = await syncMessage();
+            const problem = await syncMessage(ping);
             return problem ? render(res, who, { errors: [problem] }, 502) : redirect(res, "/useful-links?done=saved");
         }),
 

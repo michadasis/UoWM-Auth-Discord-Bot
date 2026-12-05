@@ -4,7 +4,9 @@
 // looked up in the university directory (ds.uowm.gr), the ones no longer teaching leave the list,
 // and the admin log gets a report, with anyone it could not match for sure. The bot posts the
 // message in the channel chosen in the panel (or with /post-useful-links) and then edits it in
-// place, without pings. Corrections made in the panel are kept across checks.
+// place, without pings, unless a new message with a ping is chosen (in the panel on each change, or
+// as a setting for list changes from a new timetable): Discord never notifies for edits, so a ping
+// needs a new message. Corrections made in the panel are kept across checks.
 
 const { EmbedBuilder } = require("discord.js");
 const directory = require("./teacherDirectory");
@@ -185,24 +187,43 @@ function checkTemplate(template, teachers = [], links = {}) {
     return errors;
 }
 
-async function currentMessages(pool) {
-    return splitMessages(renderText(currentTemplate(), await listTeachers(pool), await documentLinks(pool)));
+// The mention for a ping target ("everyone" or a role id) and who it may notify.
+function pingMention(target) {
+    if (target === "everyone") return { text: "@everyone", allowedMentions: { parse: ["everyone"] } };
+    if (/^\d{17,20}$/.test(target || "")) return { text: `<@&${target}>`, allowedMentions: { roles: [target] } };
+    return null;
 }
 
+// The messages to post. ping: the target mentioned at the top, as when the message was posted with
+// a ping; later edits keep the mention (an edit notifies no one).
+async function currentMessages(pool, ping = "") {
+    const text = renderText(currentTemplate(), await listTeachers(pool), await documentLinks(pool));
+    const mention = pingMention(ping);
+    return splitMessages(mention ? `${mention.text}\n\n${text}` : text);
+}
+
+// Where the message is: "channel:id1,id2" plus ":target" when it was posted with a ping.
 async function location(pool) {
     await ensureSchema(pool);
     const value = await getState(pool, "message");
     if (!value) return null;
-    const [channelId, ids] = value.split(":");
-    return { channelId, messageIds: ids ? ids.split(",") : [] };
+    const [channelId, ids, ping = ""] = value.split(":");
+    return { channelId, messageIds: ids ? ids.split(",") : [], ping };
 }
 
-// Posts the message in the channel (no pings), remembers it and deletes the previous one.
-async function post(client, pool, channel) {
+// Posts the message in the channel, remembers it and deletes the previous one. With ping, it
+// mentions the ping target chosen in the panel (if there is one); only that target is notified,
+// never the roles written in the text.
+async function post(client, pool, channel, { ping = false } = {}) {
     const previous = await location(pool);
+    const target = ping ? (await getSettings(pool)).ping : "";
+    const mention = pingMention(target);
     const ids = [];
-    for (const content of await currentMessages(pool)) ids.push((await channel.send({ content, allowedMentions: { parse: [] } })).id);
-    await setState(pool, "message", `${channel.id}:${ids.join(",")}`);
+    for (const [i, content] of (await currentMessages(pool, mention ? target : "")).entries()) {
+        const allowedMentions = i === 0 && mention ? mention.allowedMentions : { parse: [] };
+        ids.push((await channel.send({ content, allowedMentions })).id);
+    }
+    await setState(pool, "message", `${channel.id}:${ids.join(",")}${mention ? `:${target}` : ""}`);
     if (previous) await deleteMessages(client, previous);
     return ids;
 }
@@ -216,16 +237,21 @@ async function deleteMessages(client, where) {
     }
 }
 
-// Edits the posted message to the current text. If the number of messages changed, posts the new
-// ones in the same channel and deletes the old. Returns true when something changed.
-async function sync(client, pool) {
+// Brings the posted message up to date: edits it (no ping), or with ping posts it again with the
+// ping in the same channel and deletes the old one. If the number of messages changed, it is posted
+// again too. Returns true when something changed.
+async function sync(client, pool, { ping = false } = {}) {
     const where = await location(pool);
     if (!where) return false;
     try {
-        const wanted = await currentMessages(pool);
         const channel = await client.channels.fetch(where.channelId);
+        if (ping && (await getSettings(pool)).ping) {
+            await post(client, pool, channel, { ping: true });
+            return true;
+        }
+        const wanted = await currentMessages(pool, where.ping);
         if (wanted.length !== where.messageIds.length) {
-            await post(client, pool, channel);
+            await post(client, pool, channel); // posted again silently, without the mention
             return true;
         }
         let changed = false;
@@ -279,13 +305,18 @@ const SETTINGS = {
     interval_hours: { default: "3", min: 1, max: 168 },
     api_base: { default: API_BASE },
     dept: { default: "cs" },
+    ping: { default: "" }, // who a message with ping notifies: "", "everyone" or a role id
+    auto_ping: { default: "0" }, // a list change from a new timetable posts a new message with the ping
 };
 
 async function getSettings(pool) {
     await ensureSchema(pool);
     const s = {};
     for (const [key, def] of Object.entries(SETTINGS)) s[key] = (await getState(pool, `setting_${key}`)) ?? def.default;
-    return { auto: s.auto === "1", report: s.report === "1", intervalHours: Number(s.interval_hours) || 3, apiBase: s.api_base.replace(/\/+$/, ""), dept: s.dept };
+    return {
+        auto: s.auto === "1", report: s.report === "1", intervalHours: Number(s.interval_hours) || 3, apiBase: s.api_base.replace(/\/+$/, ""), dept: s.dept,
+        ping: pingMention(s.ping) ? s.ping : "", autoPing: s.auto_ping === "1",
+    };
 }
 
 // Checks and stores the settings from the panel form. Returns the errors, if any.
@@ -297,6 +328,8 @@ async function saveSettings(pool, input) {
     if (!/^https:\/\/[^\s/]+(\/\S*)?$/.test(apiBase) || apiBase.length > 300) errors.push("Η διεύθυνση του API πρέπει να είναι https://...");
     const dept = String(input.dept || "").trim();
     if (!/^[a-z0-9_-]{1,20}$/i.test(dept)) errors.push("Ο κωδικός τμήματος έχει μόνο λατινικά γράμματα και αριθμούς (π.χ. cs).");
+    const ping = String(input.ping || "");
+    if (ping && !pingMention(ping)) errors.push("Άγνωστος ρόλος για το ping.");
     if (errors.length) return errors;
     await ensureSchema(pool);
     await setState(pool, "setting_auto", input.auto ? "1" : "0");
@@ -304,6 +337,8 @@ async function saveSettings(pool, input) {
     await setState(pool, "setting_interval_hours", String(hours));
     await setState(pool, "setting_api_base", apiBase);
     await setState(pool, "setting_dept", dept);
+    await setState(pool, "setting_ping", ping);
+    await setState(pool, "setting_auto_ping", input.autoPing ? "1" : "0");
     return [];
 }
 
@@ -329,6 +364,7 @@ async function check(client, pool, { force = false, log = null, fetchImpl = fetc
     for (const [key, url] of docs) if (typeof url === "string" && /^https:\/\//.test(url)) await setState(pool, key, url);
 
     let result = { changed: false, teachers: teachers.length };
+    let ping = false;
     if (timetable?.available === false || teachers.length < MIN_TEACHERS) {
         result.skipped = `Το πρόγραμμα έχει ${teachers.length} διδάσκοντες, η λίστα μένει όπως είναι.`;
     } else {
@@ -337,12 +373,14 @@ async function check(client, pool, { force = false, log = null, fetchImpl = fetc
             const diff = await reconcile(pool, teachers, { search: (s) => directory.searchDirectory(s, fetchImpl), knownLocals, domain });
             await setState(pool, "fingerprint", fingerprint);
             result = { ...result, changed: true, ...diff };
+            // Only a real change of the list pings, never a check that found the same teachers.
+            ping = settings.autoPing && Boolean(diff.added.some((t) => t.email) || diff.removed.some((t) => t.email));
             if (log && (diff.added.length || diff.removed.length || [...diff.added, ...diff.kept].some(needsAttention))) {
                 await log(reportEmbed(diff, timetable?.document?.url));
             }
         }
     }
-    if (client) result.messageUpdated = await sync(client, pool);
+    if (client) result.messageUpdated = await sync(client, pool, { ping });
     return result;
 }
 
@@ -416,5 +454,5 @@ module.exports = {
     ensureSchema, getState, setState, listTeachers, saveTeacher, reconcile, teacherLines, renderText, splitMessages, checkTemplate,
     currentTemplate, currentMessages, documentLinks, location, post, unpublish, sync, check, checkDue, getSettings, saveSettings,
     setOverride, startChecking, liveOptions, reportEmbed,
-    DEFAULT_TEMPLATE, LINK_PLACEHOLDERS, MAX_MESSAGES,
+    pingMention, DEFAULT_TEMPLATE, LINK_PLACEHOLDERS, MAX_MESSAGES,
 };

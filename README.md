@@ -76,7 +76,7 @@ Rules:
 | `/verify-status user` | admins, moderators | Verified or not, affiliation, date, guest status, pending code. |
 | `/post-verify-info` | admins, moderators | Posts the instructions and the privacy notice in the current channel, pinging everyone and the roles. The bot remembers the message and, within a minute of `privacyNotice.js` changing (also after restarts), posts it again with the pings and deletes the old one. Discord does not notify for edits, so a new message is the only way to ping on every update. Running it again moves the message. If the `/post-verified-stats` message is in the same channel, it is posted again right after, so it stays below the instructions. |
 | `/stats-backfill` | admins | One-off count of the message history from before live counting began. |
-| `/post-useful-links` | admins, moderators | Posts the [useful links message](#useful-links-and-teacher-emails) in the current channel (same as Δημοσίευση in the panel). Running it again moves the message. |
+| `/post-useful-links [ping]` | admins, moderators | Posts the [useful links message](#useful-links-and-teacher-emails) in the current channel (same as Δημοσίευση in the panel), optionally pinging the role chosen in the panel. Running it again moves the message. |
 | `/post-verified-stats` | admins, moderators | Posts the `/stats members` numbers in the current channel and keeps the message updated every 5 minutes, also after restarts. Running it again moves the message. |
 | Give Guest Role (user context menu) | admins, moderators | Guest role with a logged reason, e.g. first-year students without an account yet. |
 | Remove Guest Role (user context menu) | admins, moderators | Removes the guest role and its log entry. |
@@ -197,8 +197,14 @@ The #χρήσιμα-links message: this semester's teachers with their universit
 links. Everything about it is in the admin panel (Μηνύματα > Χρήσιμα links):
 
 - **Where:** pick a channel and press Δημοσίευση; the bot posts it (split into up to 3 messages past
-  2000 characters) and from then on edits it in place, without pings. Posting in another channel
-  moves it; Διαγραφή μηνύματος takes it down. `/post-useful-links` does the same from Discord.
+  2000 characters) and from then on edits it in place. Posting in another channel moves it;
+  Διαγραφή μηνύματος takes it down. `/post-useful-links [ping]` does the same from Discord.
+- **Ping:** choose who a ping notifies (nobody, @everyone or a role). Discord does not notify for
+  edits, so a ping means a new message (the old one is deleted), with the mention at the top; only
+  that target is notified, never the roles written in the text. It is offered when publishing and
+  when saving the text (Επεξεργασία, χωρίς ping or Νέο μήνυμα με ping, as on the verify message
+  page), and a setting can ping whenever a new timetable adds or removes teachers. Later edits keep
+  the mention without notifying again.
 - **Automatic check:** every few hours (1 to 168, default 3; can be switched off) the bot reads the
   timetable from the [UoWM Companion](https://uowm-companion-backend.vercel.app/api/timetable?dept=cs)
   API (address and department code are settings). When its teachers change, it works out who is

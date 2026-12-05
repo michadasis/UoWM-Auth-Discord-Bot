@@ -72,10 +72,11 @@ const pool = {
 
 // A Discord channel that keeps its messages.
 const messages = new Map();
+const sentMentions = [];
 let nextId = 1;
 const channel = {
     id: "c-links", name: "χρήσιμα-links", type: 0, rawPosition: 1, parent: null, permissionsFor: () => ({ has: () => true }),
-    send: async ({ content }) => { const id = `m${nextId++}`; messages.set(id, content); return { id }; },
+    send: async ({ content, allowedMentions }) => { const id = `m${nextId++}`; messages.set(id, content); sentMentions.push(allowedMentions); return { id }; },
     messages: { fetch: async (id) => {
         if (!messages.has(id)) throw Object.assign(new Error("Unknown Message"), { code: 10008 });
         return { id, content: messages.get(id), edit: async ({ content }) => messages.set(id, content), delete: async () => messages.delete(id) };
@@ -198,7 +199,8 @@ test("a deleted message stops the updates instead of failing every time", async 
 const { createHandler } = require("../src/panel/server");
 const session = require("../src/panel/session");
 
-const roles = new Map([["r-admin", { id: "r-admin", name: "Admin" }], ["r-mod", { id: "r-mod", name: "Moderator" }]]);
+const STUDENTS = "123456789012345678";
+const roles = new Map([["r-admin", { id: "r-admin", name: "Admin" }], ["r-mod", { id: "r-mod", name: "Moderator" }], [STUDENTS, { id: STUDENTS, name: "Φοιτητής" }]]);
 const channels = new Map([["c-links", channel]]);
 const ADMIN = "111111111111111111";
 const guild = {
@@ -255,7 +257,7 @@ test("settings: checked, stored, and they decide when a check is due", async () 
     assert.match((await links.saveSettings(pool, { auto: true, report: true, intervalHours: "0", apiBase: "http://x", dept: "c s" })).join(" "), /ώρες.*https.*λατινικά/);
     assert.deepEqual(await links.saveSettings(pool, { auto: true, report: false, intervalHours: "6", apiBase: "https://api.example.com/api/", dept: "cs" }), []);
     const s = await links.getSettings(pool);
-    assert.deepEqual(s, { auto: true, report: false, intervalHours: 6, apiBase: "https://api.example.com/api", dept: "cs" });
+    assert.deepEqual(s, { auto: true, report: false, intervalHours: 6, apiBase: "https://api.example.com/api", dept: "cs", ping: "", autoPing: false });
     state.set("checked_at", new Date(Date.now() - 5 * 3600e3).toISOString());
     assert.equal(await links.checkDue(pool), false);
     assert.equal(await links.checkDue(pool, Date.now() + 2 * 3600e3), true);
@@ -284,7 +286,67 @@ test("panel: the bot posts the message in the chosen channel, moves it and takes
 
     res = await postForm("/useful-links/settings", { auto: "1", intervalHours: "12", apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs" });
     assert.equal(res.status, 303);
-    assert.deepEqual(await links.getSettings(pool), { auto: true, report: false, intervalHours: 12, apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs" });
+    assert.deepEqual(await links.getSettings(pool), { auto: true, report: false, intervalHours: 12, apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs", ping: "", autoPing: false });
     res = await postForm("/useful-links/settings", { intervalHours: "500", apiBase: "x", dept: "cs" });
     assert.equal(res.status, 400);
+});
+
+test("ping: only on a new message, only the chosen target, and the mention stays through edits", async () => {
+    await panelReady;
+    await links.unpublish(client, pool);
+    messages.clear();
+    sentMentions.length = 0;
+    await links.saveSettings(pool, { auto: true, report: true, intervalHours: "3", apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs", ping: STUDENTS, autoPing: true });
+
+    // Posted without ping: no mention, nobody notified (the {Admin} in the text never pings).
+    await links.post(client, pool, channel);
+    assert.doesNotMatch([...messages.values()][0], /123456789012345678/);
+    assert.ok(sentMentions.every((m) => JSON.stringify(m) === JSON.stringify({ parse: [] })));
+
+    // With ping: a new message mentions the role, the old one is gone.
+    sentMentions.length = 0;
+    assert.equal(await links.sync(client, pool, { ping: true }), true);
+    const first = [...messages.values()][0];
+    assert.match(first, /^<@&123456789012345678>\n\n\*\*Email/);
+    assert.deepEqual(sentMentions[0], { roles: [STUDENTS] });
+    assert.equal((await links.location(pool)).ping, STUDENTS);
+
+    // A later edit keeps the mention in the text and notifies no one.
+    const before = messages.size;
+    await links.setOverride(pool, "Α|ΚΑΤΣΙΚΑΣ", { name: "Κατσικάς Αθανάσιος", email: "akatsikas@uowm.gr" });
+    sentMentions.length = 0;
+    await links.sync(client, pool);
+    assert.equal(messages.size, before);
+    assert.equal(sentMentions.length, 0);
+    assert.match([...messages.values()][0], /^<@&123456789012345678>[\s\S]*Κατσικάς Αθανάσιος/);
+
+    // A new timetable that changes the list pings (setting on); the same timetable again does not.
+    timetable = { available: true, document: { url: "https://cs.uowm.gr/docs/t4.pdf" }, classes: classes("Δ. Βέργαδος – Χ.Χυτήρης", "Δ. Δημητριάδης", "Α. Αθανασιάδης", "Α. Κατσικάς", "Ν. Πέλλας", "Δ. Φωτιάδης") };
+    sentMentions.length = 0;
+    await links.check(client, pool, options());
+    assert.deepEqual(sentMentions[0], { roles: [STUDENTS] });
+    sentMentions.length = 0;
+    await links.check(client, pool, options());
+    assert.equal(sentMentions.length, 0);
+});
+
+test("panel: ping target and the edit-or-ping choice when saving the text", async () => {
+    await panelReady;
+    let res = await postForm("/useful-links/settings", { auto: "1", report: "1", intervalHours: "3", apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs", ping: "999999999999999999" });
+    assert.equal(res.status, 400); // no such role
+    res = await postForm("/useful-links/settings", { auto: "1", report: "1", intervalHours: "3", apiBase: "https://uowm-companion-backend.vercel.app/api", dept: "cs", ping: STUDENTS, autoPing: "1" });
+    assert.equal(res.status, 303);
+    const html = await (await fetch(`${base}/useful-links`, { headers: { cookie } })).text();
+    assert.match(html, /Νέο μήνυμα με ping σε @Φοιτητής/);
+    assert.match(html, /Με ping σε @Φοιτητής/);
+
+    const ids = (await links.location(pool)).messageIds;
+    sentMentions.length = 0;
+    res = await postForm("/useful-links/text", { action: "save", update: "edit", template: "**Email**\n\n{καθηγητές}\n\nτέλος" });
+    assert.equal(res.status, 303);
+    assert.equal(sentMentions.length, 0); // edited in place
+    res = await postForm("/useful-links/text", { action: "save", update: "ping", template: "**Email**\n\n{καθηγητές}\n\nτέλος" });
+    assert.equal(res.status, 303);
+    assert.deepEqual(sentMentions[0], { roles: [STUDENTS] });
+    assert.notDeepEqual((await links.location(pool)).messageIds, ids);
 });

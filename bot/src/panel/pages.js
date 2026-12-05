@@ -1099,7 +1099,7 @@ const LINK_STATUS = {
     pending: ['<span class="tag">αναμονή</span>', "Θα αναζητηθεί στον επόμενο έλεγχο."],
 };
 
-function usefulLinksPage({ user, csrf, teachers, info, settings, channels = [], template, previewHtml, length, maxLength, fromPanel, placeholders, errors = [], done = null, previewed = false }) {
+function usefulLinksPage({ user, csrf, teachers, info, settings, channels = [], roles = [], template, previewHtml, length, maxLength, fromPanel, placeholders, errors = [], done = null, previewed = false }) {
     const active = teachers.filter((t) => t.active);
     const inactive = teachers.filter((t) => !t.active);
     const row = (t) => {
@@ -1121,16 +1121,24 @@ function usefulLinksPage({ user, csrf, teachers, info, settings, channels = [], 
     const chips = placeholders.map(([name, value]) => `<span class="chip"><code>{${escapeHtml(name)}}</code> → ${escapeHtml(value)}</span>`).join("");
     const channelOpts = channels.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === info.channelId ? " selected" : ""}>#${escapeHtml(c.name)}${c.category ? ` (${escapeHtml(c.category)})` : ""}</option>`).join("");
     const checked = (on) => (on ? " checked" : "");
+    const pingOpts = [["", "Κανένας (χωρίς ping)"], ["everyone", "@everyone"], ...roles.map((r) => [r.id, `@${r.name}`])]
+        .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === settings.ping ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
+    const pingName = settings.ping === "everyone" ? "@everyone" : settings.ping ? `@${roles.find((r) => r.id === settings.ping)?.name || settings.ping}` : null;
+    // The same choice as on the verify message page: edit quietly, or a new message that pings.
+    const updateMode = pingName
+        ? `<div class="update-mode" role="radiogroup" aria-label="Τρόπος ενημέρωσης"><label><input type="radio" name="update" value="edit" checked> Επεξεργασία, χωρίς ping</label><label><input type="radio" name="update" value="ping"> Νέο μήνυμα με ping σε ${escapeHtml(pingName)}</label></div>`
+        : "";
     return layout("Χρήσιμα links", `<div class="wrap wide">
 ${header(user, csrf, "/useful-links")}
 ${banner({ errors })}${done ? `<div class="banner ok">${escapeHtml(done)}</div>` : ""}
 <div class="two">
 <div class="card">
   <h2>Μήνυμα στο Discord</h2>
-  <p class="muted">Το bot στέλνει το μήνυμα στο κανάλι που διαλέγετε και μετά το επεξεργάζεται όποτε αλλάζει η λίστα ή το κείμενο, χωρίς ping. Σε άλλο κανάλι: στέλνεται εκεί και το παλιό σβήνεται.</p>
+  <p class="muted">Το bot στέλνει το μήνυμα στο κανάλι που διαλέγετε και μετά το επεξεργάζεται όποτε αλλάζει η λίστα ή το κείμενο. Η επεξεργασία δεν ειδοποιεί κανέναν· για ping στέλνεται νέο μήνυμα και το παλιό σβήνεται. Σε άλλο κανάλι: στέλνεται εκεί και το παλιό σβήνεται.</p>
   <p class="count">${info.where ? `Δημοσιευμένο στο ${escapeHtml(info.where)}.` : "Δεν έχει δημοσιευτεί."}</p>
   <form method="post" action="/useful-links/publish">${hiddenCsrf(csrf)}
     <div class="toolbar"><label>Κανάλι<select name="channelId"><option value="">(διάλεξε κανάλι)</option>${channelOpts}</select></label>
+    ${pingName ? `<label class="envbox"><input type="checkbox" name="ping" value="1"> Με ping σε ${escapeHtml(pingName)}</label>` : ""}
     <button class="primary" type="submit" name="action" value="publish">${info.where ? "Νέα δημοσίευση" : "Δημοσίευση"}</button>
     ${info.where ? '<button class="danger" type="submit" name="action" value="unpublish" formnovalidate>Διαγραφή μηνύματος</button>' : ""}</div>
   </form>
@@ -1140,9 +1148,10 @@ ${banner({ errors })}${done ? `<div class="banner ok">${escapeHtml(done)}</div>`
   <p class="muted">Το bot διαβάζει το πρόγραμμα μαθημάτων. Όταν αλλάζουν οι διδάσκοντες, οι νέοι αναζητούνται στο ds.uowm.gr, όσοι δεν διδάσκουν πια βγαίνουν από τη λίστα και στο κανάλι καταγραφής γράφεται τι άλλαξε. Διορθώσεις που κάνετε εδώ κρατιούνται.</p>
   <p class="count">Τελευταίος έλεγχος: ${escapeHtml(info.checkedAt || "ποτέ")}${info.timetableUrl ? ` · <a href="${escapeHtml(info.timetableUrl)}" target="_blank" rel="noopener">τρέχον πρόγραμμα</a>` : ""}</p>
   <form method="post" action="/useful-links/settings">${hiddenCsrf(csrf)}
-    <div class="checks" style="max-height:none"><label><input type="checkbox" name="auto" value="1"${checked(settings.auto)}> Αυτόματη ενημέρωση</label><label><input type="checkbox" name="report" value="1"${checked(settings.report)}> Αναφορά στο κανάλι καταγραφής</label></div>
+    <div class="checks" style="max-height:none"><label><input type="checkbox" name="auto" value="1"${checked(settings.auto)}> Αυτόματη ενημέρωση</label><label><input type="checkbox" name="report" value="1"${checked(settings.report)}> Αναφορά στο κανάλι καταγραφής</label><label><input type="checkbox" name="autoPing" value="1"${checked(settings.autoPing)}> Νέο μήνυμα με ping όταν αλλάζει η λίστα από νέο πρόγραμμα</label></div>
     <div class="form-grid">
       <label class="block">Έλεγχος κάθε (ώρες)<input type="number" name="intervalHours" min="1" max="168" value="${escapeHtml(settings.intervalHours)}" required></label>
+      <label class="block">Ping σε<select name="ping">${pingOpts}</select></label>
       <label class="block">Τμήμα (κωδικός στο API)<input type="text" name="dept" value="${escapeHtml(settings.dept)}" maxlength="20" required></label>
       <label class="block" style="grid-column:1/-1">API προγράμματος (UoWM Companion)<input type="text" name="apiBase" value="${escapeHtml(settings.apiBase)}" maxlength="300" required></label>
     </div>
@@ -1174,6 +1183,7 @@ ${inactive.length ? `<details class="card"><summary><b>Εκτός προγράμ
 <p class="muted">${fromPanel ? "Ισχύει η έκδοση του πίνακα." : "Ισχύει το προεπιλεγμένο κείμενο (<code>bot/src/lib/usefulLinksTemplate.js</code>)."} Πάνω από 2000 χαρακτήρες το μήνυμα χωρίζεται σε έως 3 μηνύματα, σε κενές γραμμές.</p>
 <div class="actions sticky">
   ${fromPanel ? '<button class="ghost" type="submit" name="action" value="reset">Επαναφορά στο προεπιλεγμένο</button>' : ""}
+  ${updateMode}
   <button class="ghost" type="submit" name="action" value="preview">Προεπισκόπηση</button>
   <button class="primary" type="submit" name="action" value="save">Αποθήκευση</button>
 </div>
